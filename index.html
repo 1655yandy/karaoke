@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <title>Mapa de Negocios - Trinidad de Cuba</title>
+    
+    <!-- Estilos de Leaflet -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+        #mapa { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; }
+        
+        .tienda-modal {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.8);
+            z-index: 10;
+            justify-content: center;
+            align-items: center;
+        }
+        
+        .tienda-contenido {
+            background: white;
+            width: 90%;
+            max-width: 400px;
+            max-height: 80%;
+            border-radius: 16px;
+            overflow-y: auto;
+            padding: 20px;
+            position: relative;
+        }
+        
+        .tienda-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 16px;
+            padding-bottom: 12px;
+            border-bottom: 1px solid #eee;
+        }
+        
+        .tienda-header h2 { font-size: 20px; color: #2c3e50; }
+        .cerrar-modal { background: none; border: none; font-size: 24px; cursor: pointer; color: #666; }
+        
+        .producto-item {
+            padding: 12px;
+            border-bottom: 1px solid #f0f0f0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        
+        .producto-nombre { font-weight: 600; font-size: 16px; }
+        .producto-descripcion { font-size: 12px; color: #666; margin-top: 4px; }
+        .producto-precio { font-weight: bold; color: #ff9800; font-size: 18px; margin-left: 12px; }
+        
+        .btn-whatsapp {
+            display: block;
+            background: #25D366;
+            color: white;
+            text-align: center;
+            padding: 12px;
+            border-radius: 8px;
+            text-decoration: none;
+            font-weight: bold;
+            margin-top: 20px;
+        }
+        
+        .info-tienda {
+            background: #f5f5f5;
+            padding: 12px;
+            border-radius: 8px;
+            margin-bottom: 16px;
+            font-size: 14px;
+        }
+        
+        .cargando { text-align: center; padding: 20px; color: #666; }
+        
+        .info-footer {
+            position: fixed;
+            bottom: 10px;
+            left: 10px;
+            right: 10px;
+            background: rgba(0,0,0,0.7);
+            color: white;
+            padding: 8px 12px;
+            border-radius: 20px;
+            font-size: 11px;
+            text-align: center;
+            z-index: 2;
+            pointer-events: none;
+        }
+        
+        .btn-ayuda {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            background: #2c3e50;
+            color: white;
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 20px;
+            cursor: pointer;
+            z-index: 2;
+            border: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="mapa"></div>
+    <div class="info-footer">📍 Negocios de Trinidad | Toca un marcador | 🛒 Ver tienda</div>
+    <button class="btn-ayuda" id="btnAyuda">?</button>
+
+    <div id="tiendaModal" class="tienda-modal">
+        <div class="tienda-contenido">
+            <div class="tienda-header">
+                <h2 id="tiendaNombre">Cargando...</h2>
+                <button class="cerrar-modal" onclick="cerrarTienda()">✕</button>
+            </div>
+            <div id="tiendaInfo"></div>
+            <div id="productosLista"></div>
+            <div id="tiendaFooter"></div>
+        </div>
+    </div>
+
+    <script>
+        // ============================================================
+        // CONFIGURACIÓN - ENLACES CSV (CORREGIDOS CON COMILLAS)
+        // ============================================================
+        const URL_NEGOCIOS ="https://docs.google.com/spreadsheets/d/e/2PACX-1vRVf6g2mPcu55aDiYy6v0jmPIDRFf8Z6cFpJ7ebIbTA_kGtzJlhZcn_mRp1G8-62cZymt1RyvRHHms2/pub?output=csv";
+        const URL_PRODUCTOS = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQZ3LX0hGFZCP2pfkK99HuBP3sT6Zn6yFbYkQaXnSqP9-FvZ_BnexSaXH54SvS6msj3bfBIcsegvMDz/pub?output=csv";
+        
+        const MI_WHATSAPP = "53XXXXXXXXX";
+        
+        let mapa;
+        let datosNegocios = [];
+        let datosProductos = [];
+        
+        // ============================================================
+        // INICIALIZAR MAPA
+        // ============================================================
+        function iniciarMapa() {
+            mapa = L.map('mapa').setView([21.8045, -79.9842], 15);
+            L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+                attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a>',
+                subdomains: 'abcd',
+                maxZoom: 19
+            }).addTo(mapa);
+        }
+        
+        // ============================================================
+        // PARSEAR CSV A ARRAY DE OBJETOS
+        // ============================================================
+        function parseCSV(csvTexto) {
+            const lineas = csvTexto.trim().split("\n");
+            if (lineas.length < 2) return [];
+            
+            const encabezados = lineas[0].split(",").map(h => h.trim().replace(/"/g, ''));
+            const resultados = [];
+            
+            for (let i = 1; i < lineas.length; i++) {
+                const valores = lineas[i].split(",").map(v => v.trim().replace(/"/g, ''));
+                const objeto = {};
+                for (let j = 0; j < encabezados.length; j++) {
+                    objeto[encabezados[j]] = valores[j] || "";
+                }
+                resultados.push(objeto);
+            }
+            return resultados;
+        }
+        
+        // ============================================================
+        // CARGAR DATOS DESDE CSV
+        // ============================================================
+        async function cargarDatos() {
+    const loadingMsg = document.createElement('div');
+    loadingMsg.textContent = '⏳ Cargando negocios de Trinidad...';
+    loadingMsg.style.cssText = 'position:fixed; bottom:50px; left:20px; background:black; color:white; padding:10px; z-index:1000; border-radius:8px;';
+    document.body.appendChild(loadingMsg);
+
+    try {
+        // 1. Probar conexión con negocios
+        console.log("📡 Conectando con:", URL_NEGOCIOS);
+        const respNegocios = await fetch(URL_NEGOCIOS);
+        console.log("📊 Estado HTTP negocios:", respNegocios.status);
+        
+        if (!respNegocios.ok) {
+            throw new Error(`HTTP ${respNegocios.status}: ${respNegocios.statusText}`);
+        }
+        
+        const textNeg = await respNegocios.text();
+        console.log("📄 Longitud del CSV de negocios:", textNeg.length, "caracteres");
+        console.log("📄 Primeros 100 caracteres:", textNeg.substring(0, 100));
+        
+        if (textNeg.length < 20) {
+            throw new Error("El CSV está vacío o es muy pequeño");
+        }
+        
+        datosNegocios = parseCSV(textNeg);
+        console.log("✅ Negocios parseados:", datosNegocios.length);
+        
+        if (datosNegocios.length === 0) {
+            throw new Error("No se encontraron negocios. Verifica que la primera fila tenga los nombres de columnas correctos.");
+        }
+        
+        // 2. Cargar productos
+        console.log("📡 Conectando con productos:", URL_PRODUCTOS);
+        const respProd = await fetch(URL_PRODUCTOS);
+        
+        if (!respProd.ok) {
+            throw new Error(`HTTP ${respProd.status}: ${respProd.statusText}`);
+        }
+        
+        const textProd = await respProd.text();
+        console.log("📄 Longitud del CSV de productos:", textProd.length, "caracteres");
+        
+        datosProductos = parseCSV(textProd);
+        console.log("✅ Productos parseados:", datosProductos.length);
+        
+        loadingMsg.textContent = `✅ Cargados: ${datosNegocios.length} negocios, ${datosProductos.length} productos`;
+        setTimeout(() => loadingMsg.remove(), 3000);
+        
+        agregarMarcadores();
+        
+    } catch (error) {
+        console.error("❌ ERROR DETALLADO:", error);
+        loadingMsg.style.background = 'red';
+        loadingMsg.textContent = `❌ Error: ${error.message}`;
+        alert(`Error al cargar:\n${error.message}\n\nAbre la consola (F12) para más detalles.`);
+    }
+}
+        
+        // ============================================================
+        // AÑADIR MARCADORES AL MAPA
+        // ============================================================
+        function agregarMarcadores() {
+            for (const negocio of datosNegocios) {
+                const lat = parseFloat(negocio.lat);
+                const lng = parseFloat(negocio.lng);
+                
+                if (isNaN(lat) || isNaN(lng)) {
+                    console.warn(`Coordenadas inválidas para ${negocio.nombre}: lat=${negocio.lat}, lng=${negocio.lng}`);
+                    continue;
+                }
+                
+                const marcador = L.marker([lat, lng]).addTo(mapa);
+                
+                marcador.bindPopup(`
+                    <div style="min-width: 180px;">
+                        <b style="font-size: 16px;">${negocio.nombre || "Sin nombre"}</b><br>
+                        📍 ${negocio.direccion || ""}<br>
+                        🕐 ${negocio.horario || "Consultar"}<br>
+                        📞 ${negocio.telefono || ""}<br>
+                        <button onclick="abrirTienda('${negocio.negocio_id}')" 
+                                style="background: #ff9800; color: white; border: none; 
+                                       padding: 8px 16px; margin-top: 10px; border-radius: 8px;
+                                       width: 100%; cursor: pointer; font-size: 14px;">
+                            🛒 Ver tienda
+                        </button>
+                    </div>
+                `);
+            }
+            
+            // Ajustar el mapa para mostrar todos los marcadores
+            if (datosNegocios.length > 0) {
+                const group = L.featureGroup();
+                datosNegocios.forEach(n => {
+                    const lat = parseFloat(n.lat);
+                    const lng = parseFloat(n.lng);
+                    if (!isNaN(lat) && !isNaN(lng)) {
+                        group.addLayer(L.marker([lat, lng]));
+                    }
+                });
+                mapa.fitBounds(group.getBounds().pad(0.1));
+            }
+        }
+        
+        // ============================================================
+        // ABRIR TIENDA
+        // ============================================================
+        function abrirTienda(negocioId) {
+            const negocio = datosNegocios.find(n => n.negocio_id === negocioId);
+            if (!negocio) {
+                alert("Negocio no encontrado");
+                return;
+            }
+            
+            const productos = datosProductos.filter(p => p.negocio_id === negocioId);
+            
+            const modal = document.getElementById("tiendaModal");
+            document.getElementById("tiendaNombre").innerText = negocio.nombre || "Tienda";
+            
+            document.getElementById("tiendaInfo").innerHTML = `
+                <div class="info-tienda">
+                    📍 ${negocio.direccion || "Sin dirección"}<br>
+                    🕐 ${negocio.horario || "Horario no especificado"}<br>
+                    📞 ${negocio.telefono || "Sin teléfono"}
+                </div>
+            `;
+            
+            if (productos.length === 0) {
+                document.getElementById("productosLista").innerHTML = `
+                    <div class="cargando">📭 Este negocio aún no ha cargado sus productos</div>
+                `;
+            } else {
+                let html = "";
+                for (const prod of productos) {
+                    html += `
+                        <div class="producto-item">
+                            <div class="producto-info">
+                                <div class="producto-nombre">${prod.nombre_producto || "Producto"}</div>
+                                <div class="producto-descripcion">${prod.descripcion || ""}</div>
+                            </div>
+                            <div class="producto-precio">${prod.precio || "0"} CUP</div>
+                        </div>
+                    `;
+                }
+                document.getElementById("productosLista").innerHTML = html;
+            }
+            
+            const mensaje = `Hola, quiero hacer un mandado desde ${negocio.nombre}. ¿Me puedes ayudar?`;
+            const urlWhatsApp = `https://wa.me/${MI_WHATSAPP}?text=${encodeURIComponent(mensaje)}`;
+            
+            document.getElementById("tiendaFooter").innerHTML = `
+                <a href="${urlWhatsApp}" target="_blank" class="btn-whatsapp">
+                    💬 Pedir por WhatsApp
+                </a>
+            `;
+            
+            modal.style.display = "flex";
+        }
+        
+        function cerrarTienda() {
+            document.getElementById("tiendaModal").style.display = "none";
+        }
+        
+        // Eventos
+        document.getElementById("btnAyuda").addEventListener("click", () => {
+            alert("📍 Toca cualquier marcador en el mapa\n🛒 Luego toca 'Ver tienda' para ver productos y precios\n💬 Usa WhatsApp para pedir tu mandado");
+        });
+        
+        document.getElementById("tiendaModal").addEventListener("click", (e) => {
+            if (e.target === document.getElementById("tiendaModal")) {
+                cerrarTienda();
+            }
+        });
+        
+        // Iniciar
+        iniciarMapa();
+        cargarDatos();
+    </script>
+</body>
+</html>
